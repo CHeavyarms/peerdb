@@ -52,6 +52,7 @@ const (
 	FlowService_GetCDCBatches_FullMethodName               = "/peerdb_route.FlowService/GetCDCBatches"
 	FlowService_CDCBatches_FullMethodName                  = "/peerdb_route.FlowService/CDCBatches"
 	FlowService_CDCGraph_FullMethodName                    = "/peerdb_route.FlowService/CDCGraph"
+	FlowService_CDCLagGraph_FullMethodName                 = "/peerdb_route.FlowService/CDCLagGraph"
 	FlowService_InitialLoadSummary_FullMethodName          = "/peerdb_route.FlowService/InitialLoadSummary"
 	FlowService_GetPeerInfo_FullMethodName                 = "/peerdb_route.FlowService/GetPeerInfo"
 	FlowService_GetPeerType_FullMethodName                 = "/peerdb_route.FlowService/GetPeerType"
@@ -65,6 +66,7 @@ const (
 	FlowService_GetFlowTags_FullMethodName                 = "/peerdb_route.FlowService/GetFlowTags"
 	FlowService_TotalRowsSyncedByMirror_FullMethodName     = "/peerdb_route.FlowService/TotalRowsSyncedByMirror"
 	FlowService_CancelTableAddition_FullMethodName         = "/peerdb_route.FlowService/CancelTableAddition"
+	FlowService_CancelTableResync_FullMethodName           = "/peerdb_route.FlowService/CancelTableResync"
 	FlowService_ResetMirrorSequences_FullMethodName        = "/peerdb_route.FlowService/ResetMirrorSequences"
 	FlowService_GetMirrorRowCounts_FullMethodName          = "/peerdb_route.FlowService/GetMirrorRowCounts"
 )
@@ -106,6 +108,7 @@ type FlowServiceClient interface {
 	GetCDCBatches(ctx context.Context, in *GetCDCBatchesRequest, opts ...grpc.CallOption) (*GetCDCBatchesResponse, error)
 	CDCBatches(ctx context.Context, in *GetCDCBatchesRequest, opts ...grpc.CallOption) (*GetCDCBatchesResponse, error)
 	CDCGraph(ctx context.Context, in *GraphRequest, opts ...grpc.CallOption) (*GraphResponse, error)
+	CDCLagGraph(ctx context.Context, in *GraphRequest, opts ...grpc.CallOption) (*LagGraphResponse, error)
 	InitialLoadSummary(ctx context.Context, in *InitialLoadSummaryRequest, opts ...grpc.CallOption) (*InitialLoadSummaryResponse, error)
 	GetPeerInfo(ctx context.Context, in *PeerInfoRequest, opts ...grpc.CallOption) (*PeerInfoResponse, error)
 	GetPeerType(ctx context.Context, in *PeerInfoRequest, opts ...grpc.CallOption) (*PeerTypeResponse, error)
@@ -119,6 +122,9 @@ type FlowServiceClient interface {
 	GetFlowTags(ctx context.Context, in *GetFlowTagsRequest, opts ...grpc.CallOption) (*GetFlowTagsResponse, error)
 	TotalRowsSyncedByMirror(ctx context.Context, in *TotalRowsSyncedByMirrorRequest, opts ...grpc.CallOption) (*TotalRowsSyncedByMirrorResponse, error)
 	CancelTableAddition(ctx context.Context, in *CancelTableAdditionInput, opts ...grpc.CallOption) (*CancelTableAdditionOutput, error)
+	// Asynchronously cancels an in-progress table-level resync. Fails with FailedPrecondition
+	// once the resync started swapping tables.
+	CancelTableResync(ctx context.Context, in *CancelTableResyncRequest, opts ...grpc.CallOption) (*CancelTableResyncResponse, error)
 	ResetMirrorSequences(ctx context.Context, in *ResetMirrorSequencesRequest, opts ...grpc.CallOption) (*ResetMirrorSequencesResponse, error)
 	GetMirrorRowCounts(ctx context.Context, in *RowCountRequest, opts ...grpc.CallOption) (*RowCountResponse, error)
 }
@@ -461,6 +467,16 @@ func (c *flowServiceClient) CDCGraph(ctx context.Context, in *GraphRequest, opts
 	return out, nil
 }
 
+func (c *flowServiceClient) CDCLagGraph(ctx context.Context, in *GraphRequest, opts ...grpc.CallOption) (*LagGraphResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LagGraphResponse)
+	err := c.cc.Invoke(ctx, FlowService_CDCLagGraph_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *flowServiceClient) InitialLoadSummary(ctx context.Context, in *InitialLoadSummaryRequest, opts ...grpc.CallOption) (*InitialLoadSummaryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(InitialLoadSummaryResponse)
@@ -591,6 +607,16 @@ func (c *flowServiceClient) CancelTableAddition(ctx context.Context, in *CancelT
 	return out, nil
 }
 
+func (c *flowServiceClient) CancelTableResync(ctx context.Context, in *CancelTableResyncRequest, opts ...grpc.CallOption) (*CancelTableResyncResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelTableResyncResponse)
+	err := c.cc.Invoke(ctx, FlowService_CancelTableResync_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *flowServiceClient) ResetMirrorSequences(ctx context.Context, in *ResetMirrorSequencesRequest, opts ...grpc.CallOption) (*ResetMirrorSequencesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResetMirrorSequencesResponse)
@@ -648,6 +674,7 @@ type FlowServiceServer interface {
 	GetCDCBatches(context.Context, *GetCDCBatchesRequest) (*GetCDCBatchesResponse, error)
 	CDCBatches(context.Context, *GetCDCBatchesRequest) (*GetCDCBatchesResponse, error)
 	CDCGraph(context.Context, *GraphRequest) (*GraphResponse, error)
+	CDCLagGraph(context.Context, *GraphRequest) (*LagGraphResponse, error)
 	InitialLoadSummary(context.Context, *InitialLoadSummaryRequest) (*InitialLoadSummaryResponse, error)
 	GetPeerInfo(context.Context, *PeerInfoRequest) (*PeerInfoResponse, error)
 	GetPeerType(context.Context, *PeerInfoRequest) (*PeerTypeResponse, error)
@@ -661,6 +688,9 @@ type FlowServiceServer interface {
 	GetFlowTags(context.Context, *GetFlowTagsRequest) (*GetFlowTagsResponse, error)
 	TotalRowsSyncedByMirror(context.Context, *TotalRowsSyncedByMirrorRequest) (*TotalRowsSyncedByMirrorResponse, error)
 	CancelTableAddition(context.Context, *CancelTableAdditionInput) (*CancelTableAdditionOutput, error)
+	// Asynchronously cancels an in-progress table-level resync. Fails with FailedPrecondition
+	// once the resync started swapping tables.
+	CancelTableResync(context.Context, *CancelTableResyncRequest) (*CancelTableResyncResponse, error)
 	ResetMirrorSequences(context.Context, *ResetMirrorSequencesRequest) (*ResetMirrorSequencesResponse, error)
 	GetMirrorRowCounts(context.Context, *RowCountRequest) (*RowCountResponse, error)
 	mustEmbedUnimplementedFlowServiceServer()
@@ -772,6 +802,9 @@ func (UnimplementedFlowServiceServer) CDCBatches(context.Context, *GetCDCBatches
 func (UnimplementedFlowServiceServer) CDCGraph(context.Context, *GraphRequest) (*GraphResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CDCGraph not implemented")
 }
+func (UnimplementedFlowServiceServer) CDCLagGraph(context.Context, *GraphRequest) (*LagGraphResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CDCLagGraph not implemented")
+}
 func (UnimplementedFlowServiceServer) InitialLoadSummary(context.Context, *InitialLoadSummaryRequest) (*InitialLoadSummaryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method InitialLoadSummary not implemented")
 }
@@ -810,6 +843,9 @@ func (UnimplementedFlowServiceServer) TotalRowsSyncedByMirror(context.Context, *
 }
 func (UnimplementedFlowServiceServer) CancelTableAddition(context.Context, *CancelTableAdditionInput) (*CancelTableAdditionOutput, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelTableAddition not implemented")
+}
+func (UnimplementedFlowServiceServer) CancelTableResync(context.Context, *CancelTableResyncRequest) (*CancelTableResyncResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelTableResync not implemented")
 }
 func (UnimplementedFlowServiceServer) ResetMirrorSequences(context.Context, *ResetMirrorSequencesRequest) (*ResetMirrorSequencesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResetMirrorSequences not implemented")
@@ -1432,6 +1468,24 @@ func _FlowService_CDCGraph_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FlowService_CDCLagGraph_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GraphRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FlowServiceServer).CDCLagGraph(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FlowService_CDCLagGraph_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FlowServiceServer).CDCLagGraph(ctx, req.(*GraphRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FlowService_InitialLoadSummary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(InitialLoadSummaryRequest)
 	if err := dec(in); err != nil {
@@ -1666,6 +1720,24 @@ func _FlowService_CancelTableAddition_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FlowService_CancelTableResync_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelTableResyncRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FlowServiceServer).CancelTableResync(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FlowService_CancelTableResync_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FlowServiceServer).CancelTableResync(ctx, req.(*CancelTableResyncRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FlowService_ResetMirrorSequences_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResetMirrorSequencesRequest)
 	if err := dec(in); err != nil {
@@ -1842,6 +1914,10 @@ var FlowService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _FlowService_CDCGraph_Handler,
 		},
 		{
+			MethodName: "CDCLagGraph",
+			Handler:    _FlowService_CDCLagGraph_Handler,
+		},
+		{
 			MethodName: "InitialLoadSummary",
 			Handler:    _FlowService_InitialLoadSummary_Handler,
 		},
@@ -1892,6 +1968,10 @@ var FlowService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelTableAddition",
 			Handler:    _FlowService_CancelTableAddition_Handler,
+		},
+		{
+			MethodName: "CancelTableResync",
+			Handler:    _FlowService_CancelTableResync_Handler,
 		},
 		{
 			MethodName: "ResetMirrorSequences",
