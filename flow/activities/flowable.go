@@ -607,7 +607,7 @@ func (a *FlowableActivity) syncFlowSharedStream(
 
 		var syncResponse *model.SyncResponse
 		if config.System == protos.TypeSystem_Q {
-			syncResponse, syncErr = a.pullAndSync(ctx, config, sourceType, options, srcConn.(connectors.CDCPullConnector),
+			syncResponse, syncErr = a.pullAndSync(ctx, config, sourceType, destinationType, options, srcConn.(connectors.CDCPullConnector),
 				progress, normBufferSize, idleTimeout, &syncingBatchID, &syncState)
 		} else {
 			syncResponse, syncErr = a.pullAndSyncPg(ctx, config, sourceType, options, srcConn.(connectors.CDCPullPgConnector),
@@ -654,6 +654,7 @@ func (a *FlowableActivity) pullAndSync(
 	ctx context.Context,
 	config *protos.FlowConnectionConfigsCore,
 	sourceType protos.DBType,
+	destinationType protos.DBType,
 	options *protos.SyncFlowOptions,
 	srcConn connectors.CDCPullConnector,
 	progress *syncNormalizeProgress,
@@ -662,6 +663,15 @@ func (a *FlowableActivity) pullAndSync(
 	syncingBatchID *atomic.Int64,
 	syncWaiting *atomic.Pointer[string],
 ) (*model.SyncResponse, error) {
+	var omitUpdateBeforeImage bool
+	if destinationType == protos.DBType_CLICKHOUSE && config.Script == "" {
+		enablePrimaryUpdate, err := internal.PeerDBEnableClickHousePrimaryUpdate(ctx, config.Env)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get PEERDB_CLICKHOUSE_ENABLE_PRIMARY_UPDATE setting: %w", err)
+		}
+		omitUpdateBeforeImage = !enablePrimaryUpdate
+	}
+
 	var adaptStream func(stream *model.CDCStream[model.RecordItems]) (*model.CDCStream[model.RecordItems], error)
 	if config.Script != "" {
 		var onErr context.CancelCauseFunc
@@ -692,7 +702,7 @@ func (a *FlowableActivity) pullAndSync(
 		}
 	}
 	return pullAndSyncCore(ctx, a, config, sourceType, options, srcConn,
-		progress, normBufferSize, idleTimeout,
+		progress, normBufferSize, idleTimeout, omitUpdateBeforeImage,
 		syncingBatchID, syncWaiting, adaptStream,
 		connectors.CDCPullConnector.PullRecords,
 		connectors.CDCSyncConnector.SyncRecords)
@@ -711,7 +721,7 @@ func (a *FlowableActivity) pullAndSyncPg(
 	syncWaiting *atomic.Pointer[string],
 ) (*model.SyncResponse, error) {
 	return pullAndSyncCore(ctx, a, config, sourceType, options, srcConn,
-		progress, normBufferSize, idleTimeout,
+		progress, normBufferSize, idleTimeout, false,
 		syncingBatchID, syncWaiting, nil,
 		connectors.CDCPullPgConnector.PullPg,
 		connectors.CDCSyncPgConnector.SyncPg)
