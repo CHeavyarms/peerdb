@@ -19,15 +19,24 @@ type CustomDataType struct {
 	BaseTypmod int32
 }
 
-// GetCustomDataTypes fetches all types from the PostgreSQL catalog.
+// GetCustomDataTypes fetches custom and built-in types from the PostgreSQL catalog,
+// skipping unreferenced table/view row-type arrays (every table creates an implicit
+// _table array type in pg_type, which can add hundreds of thousands of unused entries
+// in high-table-count databases) while retaining any row-type array referenced by a
+// column, domain, or composite attribute via pg_depend.
 // pg_catalog stays included: pgtype's map does not know every built-in (regclass, pg_lsn, oidvector, ...) and OIDToName falls back here.
 func GetCustomDataTypes(ctx context.Context, conn *pgx.Conn) (map[uint32]CustomDataType, error) {
 	rows, err := conn.Query(ctx, `
-		SELECT t.oid, t.typname, coalesce(at.typtype, t.typtype), coalesce(at.typdelim, 0::"char"), t.typbasetype, t.typtypmod
+		SELECT t.oid, t.typname, coalesce(e.typtype, t.typtype), coalesce(e.typdelim, 0::"char"), t.typbasetype, t.typtypmod
 		FROM pg_catalog.pg_type t
-		LEFT JOIN pg_catalog.pg_class c ON c.oid = t.typrelid
-		LEFT JOIN pg_catalog.pg_type at ON at.typarray = t.oid
-		WHERE t.typrelid = 0 OR c.relkind = 'c'
+		LEFT JOIN pg_catalog.pg_type e ON e.oid = t.typelem AND e.typarray = t.oid
+		LEFT JOIN pg_catalog.pg_class c ON c.oid = coalesce(e.typrelid, t.typrelid) AND c.relkind = 'c'
+		WHERE coalesce(e.typrelid, t.typrelid) = 0
+		   OR c.oid IS NOT NULL
+		   OR (e.oid IS NOT NULL AND EXISTS (
+		       SELECT 1 FROM pg_catalog.pg_depend d
+		       WHERE d.refclassid = 'pg_catalog.pg_type'::regclass AND d.refobjid = t.oid
+		   ))
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get customTypeMapping: %w", err)
