@@ -362,6 +362,7 @@ func pullCore[Items model.Items](
 		InternalVersion:                          req.InternalVersion,
 		Flags:                                    req.Flags,
 		NativeJSONEnabled:                        nativeJSONEnabled,
+		OmitUpdateBeforeImage:                    req.OmitUpdateBeforeImage,
 	})
 	if err != nil {
 		c.logger.Error("error creating cdc source", slog.Any("error", err))

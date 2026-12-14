@@ -79,6 +79,7 @@ type PostgresCDCSource struct {
 	internalVersion                          uint32
 	flags                                    []string
 	nativeJSONEnabled                        bool
+	omitUpdateBeforeImage                    bool
 	warnedTypeChanges                        sync.Map
 }
 
@@ -99,6 +100,7 @@ type PostgresCDCConfig struct {
 	SourceSchemaAsDestinationColumn          bool
 	SourceSchemaFromInheritanceChild         bool
 	OriginMetaAsDestinationColumn            bool
+	OmitUpdateBeforeImage                    bool
 	InternalVersion                          uint32
 }
 
@@ -202,6 +204,7 @@ func (c *PostgresConnector) NewPostgresCDCSource(ctx context.Context, cdcConfig 
 		internalVersion:                          cdcConfig.InternalVersion,
 		flags:                                    cdcConfig.Flags,
 		nativeJSONEnabled:                        cdcConfig.NativeJSONEnabled,
+		omitUpdateBeforeImage:                    cdcConfig.OmitUpdateBeforeImage,
 	}, nil
 }
 
@@ -380,6 +383,54 @@ func (qProcessor) AddStringColumn(items model.RecordItems, name string, value st
 	items.AddColumn(name, types.QValueString{Val: value})
 }
 
+func validateTupleColumnCount(tuple *pglogrepl.TupleData, rel *pglogrepl.RelationMessage) error {
+	if tuple == nil {
+		return nil
+	}
+	// pgoutput writes the RelationMessage attributes and every tuple with the same column filter, so any
+	// difference means the tuple would be decoded against the wrong layout
+	if len(tuple.Columns) != len(rel.Columns) {
+		return fmt.Errorf(
+			"column-count mismatch between tuple and RelationMessage for %s.%s (relid %d): %d != %d. "+
+				"One known occurrence of this was due to a bug with replication column lists in PG 15-15.1. "+
+				"https://www.postgresql.org/message-id/CADGJaX9kiRZ-OH0EpWF5Fkyh1ZZYofoNRCrhapBfdk02tj5EKg@mail.gmail.com",
+			rel.Namespace, rel.RelationName, rel.RelationID, len(tuple.Columns), len(rel.Columns))
+	}
+	return nil
+}
+
+// backfillUnchangedToastFromOldTuple decodes only the columns still present in
+// unchangedToastColumns from a REPLICA IDENTITY FULL old tuple, inserting them into
+// newItems and deleting them from unchangedToastColumns.
+func backfillUnchangedToastFromOldTuple[Items model.Items](
+	processor replProcessor[Items],
+	p *PostgresCDCSource,
+	oldTuple *pglogrepl.TupleData,
+	rel *pglogrepl.RelationMessage,
+	sourceTableMapping model.SourceTableMapping,
+	customTypeMapping map[uint32]pkg_pg.CustomDataType,
+	newItems Items,
+	unchangedToastColumns map[string]struct{},
+) error {
+	for idx, tcol := range oldTuple.Columns {
+		rcol := rel.Columns[idx]
+		if _, needed := unchangedToastColumns[rcol.Name]; !needed {
+			continue
+		}
+		if tcol.DataType == 'u' {
+			continue
+		}
+		if err := processor.Process(newItems, p, tcol, rcol, customTypeMapping,
+			shouldWrapJSONColumn(rcol.DataType, rcol.Name, customTypeMapping, p.flags, p.internalVersion, p.nativeJSONEnabled,
+				sourceTableMapping.Columns),
+		); err != nil {
+			return err
+		}
+		delete(unchangedToastColumns, rcol.Name)
+	}
+	return nil
+}
+
 func processTuple[Items model.Items](
 	processor replProcessor[Items],
 	p *PostgresCDCSource,
@@ -398,15 +449,9 @@ func processTuple[Items model.Items](
 	items := processor.NewItems(len(tuple.Columns))
 	var unchangedToastColumns map[string]struct{}
 
-	// pgoutput writes the RelationMessage attributes and every tuple with the same column filter, so any
-	// difference means the tuple would be decoded against the wrong layout
 	var none Items
-	if len(tuple.Columns) != len(rel.Columns) {
-		return none, nil, fmt.Errorf(
-			"column-count mismatch between tuple and RelationMessage for %s.%s (relid %d): %d != %d. "+
-				"One known occurrence of this was due to a bug with replication column lists in PG 15-15.1. "+
-				"https://www.postgresql.org/message-id/CADGJaX9kiRZ-OH0EpWF5Fkyh1ZZYofoNRCrhapBfdk02tj5EKg@mail.gmail.com",
-			rel.Namespace, rel.RelationName, rel.RelationID, len(tuple.Columns), len(rel.Columns))
+	if err := validateTupleColumnCount(tuple, rel); err != nil {
+		return none, nil, err
 	}
 
 	for idx, tcol := range tuple.Columns {
@@ -1295,12 +1340,38 @@ func processUpdateMessage[Items model.Items](
 		return nil, err
 	}
 
+	baseRecord := p.baseRecord(lsn)
+	if p.omitUpdateBeforeImage {
+		newItems, unchangedToastColumns, err := processTuple(
+			processor, p, msg.NewTuple, rel, p.tableNameMapping[tableName], customTypeMapping, schemaName, baseRecord)
+		if err != nil {
+			return nil, fmt.Errorf("failed to process update message (NewTuple) for table %s: %w", tableName, err)
+		}
+		if err := validateTupleColumnCount(msg.OldTuple, rel); err != nil {
+			return nil, fmt.Errorf("failed to process update message (OldTuple) for table %s: %w", tableName, err)
+		}
+		if msg.OldTuple != nil && msg.OldTupleType == pglogrepl.UpdateMessageTupleTypeOld && len(unchangedToastColumns) > 0 {
+			if err := backfillUnchangedToastFromOldTuple(
+				processor, p, msg.OldTuple, rel, p.tableNameMapping[tableName], customTypeMapping, newItems, unchangedToastColumns,
+			); err != nil {
+				return nil, fmt.Errorf("failed to process update message (OldTuple) for table %s: %w", tableName, err)
+			}
+		}
+		return &model.UpdateRecord[Items]{
+			BaseRecord:            baseRecord,
+			OldItems:              processor.NewItems(0),
+			NewItems:              newItems,
+			DestinationTableName:  p.tableNameMapping[tableName].Name,
+			SourceTableName:       tableName,
+			UnchangedToastColumns: unchangedToastColumns,
+		}, nil
+	}
+
 	oldItems, _, err := processTuple(processor, p, msg.OldTuple, rel, p.tableNameMapping[tableName], customTypeMapping, "", model.BaseRecord{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to process update message (OldTuple) for table %s: %w", tableName, err)
 	}
 
-	baseRecord := p.baseRecord(lsn)
 	newItems, unchangedToastColumns, err := processTuple(
 		processor, p, msg.NewTuple, rel, p.tableNameMapping[tableName], customTypeMapping, schemaName, baseRecord)
 	if err != nil {

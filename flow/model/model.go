@@ -120,6 +120,10 @@ type PullRecordsRequest[T Items] struct {
 	IdleTimeout time.Duration
 	// ReplicateDDL turns captured DDL messages into DDLRecords; Postgres sources only.
 	ReplicateDDL bool
+	// OmitUpdateBeforeImage allows sources to skip materializing UpdateRecord.OldItems when the
+	// destination and transform pipeline do not consume update before-images. Sources must still
+	// preserve unchanged-TOAST backfill into NewItems.
+	OmitUpdateBeforeImage bool
 }
 
 // PullTableRecordsRequest is one table's pull request in the query-based CDC

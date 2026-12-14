@@ -71,6 +71,7 @@ func pullAndSyncCore[TPull connectors.CDCPullConnectorCore, TSync connectors.CDC
 	progress *syncNormalizeProgress,
 	normBufferSize int64,
 	idleTimeout time.Duration,
+	omitUpdateBeforeImage bool,
 	syncingBatchID *atomic.Int64,
 	syncState *atomic.Pointer[string],
 	adaptStream func(*model.CDCStream[Items]) (*model.CDCStream[Items], error),
@@ -196,6 +197,7 @@ func pullAndSyncCore[TPull connectors.CDCPullConnectorCore, TSync connectors.CDC
 			Env:                         config.Env,
 			InternalVersion:             config.Version,
 			Flags:                       config.Flags,
+			OmitUpdateBeforeImage:       omitUpdateBeforeImage,
 		})
 		if err != nil {
 			pullSpan.RecordError(err)

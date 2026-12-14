@@ -75,7 +75,8 @@ func (r *InsertRecord[T]) PopulateCountMap(mapOfCounts map[string]*RecordTypeCou
 }
 
 type UpdateRecord[T Items] struct {
-	// OldItems is a map of column name to value.
+	// OldItems is a map of column name to value. May be empty when the pull request set
+	// OmitUpdateBeforeImage because the destination does not consume update before-images.
 	OldItems T
 	// NewItems is a map of column name to value.
 	NewItems T
